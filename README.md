@@ -1,2 +1,322 @@
-# gantt-chart
-gantt chart creation tool
+# Gantt Chart Scheduler
+
+A comprehensive Python module for daily schedule visualization, optimization, and Gantt chart planning with Google Calendar integration.
+
+## Features
+
+🗓️ **Schedule Management**
+- Google Calendar API integration
+- Daily schedule optimization based on energy levels and priorities
+- Intelligent suggestion system for schedule improvements
+- ICS file import/export for universal calendar compatibility
+
+📊 **Visualization**
+- Daily schedule timeline charts
+- Weekly schedule heatmaps
+- Interactive Gantt charts with dependency tracking
+- Schedule comparison (before/after optimization)
+- Professional matplotlib and plotly visualizations
+
+📋 **Gantt Chart Planning**
+- Advanced project planning with dependency tracking
+- Resource allocation and leveling
+- Critical Path Method (CPM) scheduling
+- Multiple scheduling algorithms (priority-based, resource-leveling)
+- Parallel task identification
+- Project metrics and optimization suggestions
+
+🎯 **Smart Optimization**
+- Energy-aware task scheduling
+- Priority-based optimization
+- Meeting time conflict resolution
+- Break and buffer time management
+- Productivity curve analysis
+
+## Installation
+
+### Using Poetry (Recommended)
+
+```bash
+# Clone the repository
+git clone https://github.com/yourusername/gantt-chart-scheduler.git
+cd gantt-chart-scheduler
+
+# Install dependencies with Poetry
+poetry install
+
+# Activate the environment
+poetry shell
+```
+
+### Using pip
+
+```bash
+pip install -r requirements.txt
+```
+
+### Dependencies
+
+- `google-api-python-client` - Google Calendar integration
+- `matplotlib`, `seaborn`, `plotly` - Visualization
+- `pandas`, `numpy` - Data processing
+- `icalendar` - ICS file handling
+- `networkx` - Dependency graph management
+
+## Quick Start
+
+### 1. Basic Schedule Optimization
+
+```python
+from datetime import datetime, timedelta
+from scheduler import ScheduleOptimizer
+
+# Create optimizer
+optimizer = ScheduleOptimizer()
+
+# Sample events
+events = [
+    {
+        'summary': 'Team Meeting',
+        'start': {'dateTime': '2024-01-15T09:00:00'},
+        'end': {'dateTime': '2024-01-15T10:00:00'},
+        'event_type': 'meeting',
+        'priority': 3,
+        'is_flexible': False
+    },
+    {
+        'summary': 'Deep Work',
+        'start': {'dateTime': '2024-01-15T10:00:00'},
+        'end': {'dateTime': '2024-01-15T12:00:00'},
+        'event_type': 'task',
+        'priority': 4,
+        'is_flexible': True
+    }
+]
+
+# Optimize schedule
+optimized = optimizer.optimize_daily_schedule(events, datetime(2024, 1, 15))
+
+# Get suggestions
+suggestions = optimizer.suggest_schedule_improvements(events, datetime(2024, 1, 15))
+print(f"Schedule score: {optimizer.calculate_schedule_score(optimized, datetime(2024, 1, 15))}/100")
+```
+
+### 2. Gantt Chart Planning
+
+```python
+from scheduler import GanttPlanner
+from scheduler.gantt_planner import Task, Resource
+from datetime import date
+
+# Create planner
+planner = GanttPlanner(project_start=date.today())
+
+# Add resources
+planner.add_resource(Resource("Alice", capacity=1.0, skills={"programming"}))
+planner.add_resource(Resource("Bob", capacity=1.0, skills={"design"}))
+
+# Add tasks with dependencies
+tasks = [
+    Task("design", "System Design", duration_days=3, priority=9),
+    Task("backend", "Backend Dev", duration_days=5, priority=8, 
+         dependencies=["design"], required_resources={"Alice": 1.0}),
+    Task("frontend", "Frontend Dev", duration_days=4, priority=8,
+         dependencies=["design"], required_resources={"Bob": 1.0}),
+]
+
+for task in tasks:
+    planner.add_task(task)
+
+# Schedule project using Critical Path Method
+result = planner.schedule_project(method='cpm')
+print(f"Project duration: {result['total_duration']} days")
+print(f"Critical path: {' → '.join(result['critical_path'])}")
+```
+
+### 3. Visualization
+
+```python
+from scheduler import ScheduleVisualizer
+from datetime import datetime
+
+visualizer = ScheduleVisualizer()
+
+# Create daily schedule chart
+fig = visualizer.plot_daily_schedule(events, datetime.now())
+fig.savefig('daily_schedule.png')
+
+# Create Gantt chart
+gantt_fig = visualizer.plot_gantt_chart(tasks, interactive=True)
+gantt_fig.write_html('gantt_chart.html')  # Interactive version
+
+# Weekly heatmap
+heatmap_fig = visualizer.plot_weekly_heatmap(events, datetime.now().date())
+heatmap_fig.savefig('weekly_heatmap.png')
+```
+
+### 4. Google Calendar Integration
+
+```python
+from scheduler import GoogleCalendarManager
+
+# Setup (requires credentials.json from Google Cloud Console)
+calendar = GoogleCalendarManager('path/to/credentials.json')
+
+# Get events
+events = calendar.get_events(max_results=10)
+
+# Create new event
+new_event = {
+    'summary': 'Optimized Work Block',
+    'start': {'dateTime': '2024-01-15T14:00:00-08:00'},
+    'end': {'dateTime': '2024-01-15T16:00:00-08:00'},
+    'description': 'Generated by schedule optimizer'
+}
+calendar.create_event(new_event)
+
+# Export to ICS
+calendar.export_to_ics(events, 'my_schedule.ics')
+```
+
+### 5. ICS Export
+
+```python
+from scheduler import ICSExporter
+
+exporter = ICSExporter()
+
+# Export schedule to ICS
+exporter.export_schedule_to_ics(events, 'schedule.ics', 'My Schedule')
+
+# Export Gantt chart as tasks
+exporter.export_gantt_to_ics(tasks, 'project.ics', 'My Project')
+
+# Mixed calendar (events + tasks)
+exporter.export_mixed_calendar(events, tasks, 'complete.ics')
+```
+
+## Google Calendar Setup
+
+1. Go to [Google Cloud Console](https://console.cloud.google.com/)
+2. Create a new project or select existing one
+3. Enable the Google Calendar API
+4. Create credentials (OAuth 2.0 Client ID)
+5. Download the credentials JSON file
+6. Place it in your project directory as `credentials.json`
+
+## Run the Demo
+
+```bash
+# Run full feature demonstration
+python main.py --demo
+
+# Or run the quick start examples
+python examples/quick_start.py
+```
+
+This will generate:
+- Daily schedule visualizations
+- Gantt chart plots
+- ICS calendar files
+- Interactive HTML charts
+
+## Advanced Usage
+
+### Custom Productivity Curves
+
+```python
+optimizer = ScheduleOptimizer()
+
+# Define your energy levels throughout the day
+optimizer.productivity_curve = {
+    8: 0.6,   # 8 AM - moderate energy
+    9: 0.9,   # 9 AM - high energy  
+    10: 1.0,  # 10 AM - peak energy
+    11: 0.95, # 11 AM - still high
+    12: 0.7,  # 12 PM - lunch dip
+    # ... customize for your schedule
+}
+```
+
+### Resource Leveling
+
+```python
+# Schedule with resource constraints
+result = planner.schedule_project(method='resource_leveling')
+
+# Check resource utilization
+metrics = planner.calculate_project_metrics()
+print(f"Resource utilization: {metrics['resource_utilization']}")
+```
+
+### Parallel Task Analysis
+
+```python
+# Find tasks that can run simultaneously
+parallel_groups = planner.identify_parallel_tasks()
+for group in parallel_groups:
+    print(f"Can run in parallel: {group}")
+```
+
+## API Reference
+
+### Core Classes
+
+- **`ScheduleOptimizer`** - Daily schedule optimization and analysis
+- **`GanttPlanner`** - Project planning with dependency management
+- **`ScheduleVisualizer`** - Chart and graph generation
+- **`GoogleCalendarManager`** - Google Calendar API integration
+- **`ICSExporter`** - Universal calendar file export
+
+### Key Methods
+
+- `optimize_daily_schedule()` - Optimize event placement
+- `suggest_schedule_improvements()` - Get optimization suggestions
+- `schedule_project()` - Plan project with dependencies
+- `plot_gantt_chart()` - Generate Gantt visualizations
+- `export_to_ics()` - Create calendar files
+
+## Project Structure
+
+```
+gantt-chart-scheduler/
+├── scheduler/
+│   ├── __init__.py
+│   ├── calendar_integration.py  # Google Calendar API
+│   ├── schedule_optimizer.py    # Optimization algorithms
+│   ├── gantt_planner.py        # Project planning
+│   ├── visualization.py        # Charts and plots
+│   └── ics_exporter.py         # Calendar export
+├── examples/
+│   └── quick_start.py          # Usage examples
+├── main.py                     # CLI interface
+├── pyproject.toml              # Poetry configuration
+└── README.md
+```
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch
+3. Make your changes
+4. Add tests if applicable
+5. Submit a pull request
+
+## License
+
+This project is licensed under the GNU General Public License v3.0 - see the [LICENSE](LICENSE) file for details.
+
+## Support
+
+- 📧 For questions: Open an issue on GitHub
+- 🐛 For bugs: Create a detailed issue report
+- 💡 For feature requests: Start a discussion
+
+## Roadmap
+
+- [ ] Web interface for schedule management
+- [ ] Microsoft Outlook integration
+- [ ] Machine learning schedule recommendations
+- [ ] Team collaboration features
+- [ ] Mobile app companion
+- [ ] Calendar sync across multiple platforms
