@@ -18,8 +18,8 @@ from scheduler import (
     ScheduleVisualizer,
     ICSExporter
 )
-from scheduler.gantt_planner import Task, Resource, TaskStatus, Priority
-from scheduler.schedule_optimizer import EventType
+from scheduler.gantt_planner import Task, Resource, TaskStatus
+from scheduler.schedule_optimizer import EventType, Priority
 
 
 class SchedulerApp:
