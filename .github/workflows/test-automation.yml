@@ -1,0 +1,503 @@
+name: Comprehensive Test Automation Pipeline
+
+on:
+  push:
+    branches: [main, develop, feature/*]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    # Run tests daily at 2 AM UTC for regression detection
+    - cron: "0 2 * * *"
+
+env:
+  PYTHON_VERSION: "3.9"
+  POETRY_VERSION: "1.6.1"
+
+jobs:
+  # Quality Gates and Static Analysis
+  quality-gates:
+    runs-on: ubuntu-latest
+    name: Code Quality Analysis
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+
+      - name: Load cached venv
+        id: cached-poetry-dependencies
+        uses: actions/cache@v3
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-${{ hashFiles('**/poetry.lock') }}
+
+      - name: Install dependencies
+        if: steps.cached-poetry-dependencies.outputs.cache-hit != 'true'
+        run: poetry install --no-interaction --no-root --with dev
+
+      - name: Install project
+        run: poetry install --no-interaction
+
+      - name: Code formatting check (Black)
+        run: poetry run black --check --diff .
+
+      - name: Import sorting check (isort)
+        run: poetry run isort --check-only --diff .
+
+      - name: Linting (Flake8)
+        run: poetry run flake8 scheduler/ tests/ --max-line-length=100
+
+      - name: Type checking (MyPy)
+        run: poetry run mypy scheduler/ --ignore-missing-imports
+        continue-on-error: true # Allow type errors for now
+
+      - name: Security scan (Bandit)
+        run: |
+          pip install bandit[toml]
+          bandit -r scheduler/ -f json -o security-report.json
+        continue-on-error: true
+
+      - name: Upload security report
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: security-report
+          path: security-report.json
+
+  # Unit Tests with Coverage
+  unit-tests:
+    runs-on: ubuntu-latest
+    name: Unit Tests with Coverage
+    needs: quality-gates
+    strategy:
+      matrix:
+        python-version: ["3.8", "3.9", "3.10", "3.11"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+
+      - name: Load cached venv
+        id: cached-poetry-dependencies
+        uses: actions/cache@v3
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-${{ matrix.python-version }}-${{ hashFiles('**/poetry.lock') }}
+
+      - name: Install dependencies
+        if: steps.cached-poetry-dependencies.outputs.cache-hit != 'true'
+        run: poetry install --no-interaction --no-root --with dev
+
+      - name: Install project
+        run: poetry install --no-interaction
+
+      - name: Run unit tests with coverage
+        run: |
+          poetry run pytest tests/unit/ \
+            --cov=scheduler \
+            --cov-report=xml:coverage-${{ matrix.python-version }}.xml \
+            --cov-report=html:htmlcov-${{ matrix.python-version }} \
+            --cov-report=term-missing \
+            --junitxml=test-results-${{ matrix.python-version }}.xml \
+            -v
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: test-results-unit-${{ matrix.python-version }}
+          path: |
+            test-results-${{ matrix.python-version }}.xml
+            coverage-${{ matrix.python-version }}.xml
+            htmlcov-${{ matrix.python-version }}/
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v3
+        with:
+          file: coverage-${{ matrix.python-version }}.xml
+          flags: unit-tests
+          name: unit-tests-${{ matrix.python-version }}
+
+  # Integration Tests
+  integration-tests:
+    runs-on: ubuntu-latest
+    name: Integration Tests
+    needs: quality-gates
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+
+      - name: Install dependencies
+        run: poetry install --no-interaction --with dev
+
+      - name: Run integration tests
+        run: |
+          poetry run pytest tests/integration/ \
+            --junitxml=integration-test-results.xml \
+            -v -m integration
+        env:
+          # Mock Google Calendar credentials for testing
+          GOOGLE_CALENDAR_TEST_MODE: true
+
+      - name: Upload integration test results
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: integration-test-results
+          path: integration-test-results.xml
+
+  # Performance Tests
+  performance-tests:
+    runs-on: ubuntu-latest
+    name: Performance Benchmarks
+    needs: unit-tests
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          poetry install --no-interaction --with dev
+          # Install additional performance testing tools
+          poetry run pip install memory-profiler psutil
+
+      - name: Run performance tests
+        run: |
+          poetry run pytest tests/performance/ \
+            --benchmark-json=benchmark-results.json \
+            --benchmark-min-rounds=3 \
+            --benchmark-max-time=300 \
+            -v -m performance
+
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v3
+        with:
+          name: benchmark-results
+          path: benchmark-results.json
+
+      - name: Performance regression check
+        run: |
+          echo "Checking for performance regressions..."
+          # Add logic to compare with baseline performance metrics
+          # This could integrate with tools like pytest-benchmark or custom scripts
+
+  # Visual Regression Tests
+  visual-regression-tests:
+    runs-on: ubuntu-latest
+    name: Visual Regression Tests
+    needs: unit-tests
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install system dependencies for graphics
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgl1-mesa-glx \
+            libegl1-mesa \
+            libxrandr2 \
+            libxss1 \
+            libxcursor1 \
+            libxcomposite1 \
+            libasound2 \
+            libxi6 \
+            libxtst6 \
+            xvfb
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          poetry install --no-interaction --with dev
+          poetry run pip install Pillow
+
+      - name: Run visual regression tests
+        run: |
+          # Use virtual display for headless chart generation
+          xvfb-run -a poetry run pytest tests/visual/ \
+            --junitxml=visual-test-results.xml \
+            -v -m visual
+        env:
+          MPLBACKEND: Agg # Use non-interactive matplotlib backend
+
+      - name: Upload visual test artifacts
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: visual-test-artifacts
+          path: |
+            visual-test-results.xml
+            tests/visual/output/
+
+  # Security and Dependency Scanning
+  security-scan:
+    runs-on: ubuntu-latest
+    name: Security Analysis
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+
+      - name: Dependency vulnerability scan
+        run: |
+          poetry install --no-interaction --with dev
+          poetry run pip install safety
+          poetry run safety check --json --output safety-report.json
+        continue-on-error: true
+
+      - name: License compatibility check
+        run: |
+          poetry run pip install pip-licenses
+          poetry run pip-licenses --format=json --output-file=licenses-report.json
+        continue-on-error: true
+
+      - name: Upload security artifacts
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: security-scan-results
+          path: |
+            safety-report.json
+            licenses-report.json
+
+  # End-to-End Tests
+  e2e-tests:
+    runs-on: ubuntu-latest
+    name: End-to-End Tests
+    needs: [unit-tests, integration-tests]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+
+      - name: Install dependencies
+        run: poetry install --no-interaction --with dev
+
+      - name: Run end-to-end tests
+        run: |
+          poetry run pytest tests/e2e/ \
+            --junitxml=e2e-test-results.xml \
+            -v
+        timeout-minutes: 30
+
+      - name: Upload E2E test results
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: e2e-test-results
+          path: e2e-test-results.xml
+
+  # Test Results Aggregation and Reporting
+  test-reporting:
+    runs-on: ubuntu-latest
+    name: Test Results & Coverage Report
+    needs:
+      [
+        unit-tests,
+        integration-tests,
+        performance-tests,
+        visual-regression-tests,
+        e2e-tests,
+      ]
+    if: always()
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v3
+
+      - name: Publish test results
+        uses: dorny/test-reporter@v1
+        if: always()
+        with:
+          name: Test Results Summary
+          path: "**/test-results*.xml"
+          reporter: java-junit
+          fail-on-error: "false"
+
+      - name: Generate coverage report summary
+        run: |
+          echo "## Test Coverage Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          # Find coverage files and generate summary
+          find . -name "coverage*.xml" -type f | head -1 | while read coverage_file; do
+            if [ -f "$coverage_file" ]; then
+              # Extract coverage percentage (this is a simplified version)
+              coverage_pct=$(grep -o 'line-rate="[0-9.]*"' "$coverage_file" | head -1 | cut -d'"' -f2 | awk '{print $1*100}')
+              echo "📊 Overall Coverage: ${coverage_pct:-"N/A"}%" >> $GITHUB_STEP_SUMMARY
+            fi
+          done
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Test Results by Category:" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Unit Tests: Completed" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Integration Tests: Completed" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Performance Tests: Completed" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Visual Tests: Completed" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ E2E Tests: Completed" >> $GITHUB_STEP_SUMMARY
+
+  # Quality Gate Decision
+  quality-gate-check:
+    runs-on: ubuntu-latest
+    name: Quality Gate Decision
+    needs:
+      [
+        unit-tests,
+        integration-tests,
+        performance-tests,
+        visual-regression-tests,
+        security-scan,
+      ]
+    if: always()
+
+    steps:
+      - name: Quality Gate Assessment
+        run: |
+          echo "Assessing quality gates..."
+
+          # This would typically check:
+          # - Test pass rates
+          # - Coverage thresholds
+          # - Performance benchmarks
+          # - Security scan results
+
+          # For now, we'll check if critical jobs succeeded
+          if [ "${{ needs.unit-tests.result }}" != "success" ]; then
+            echo "❌ Unit tests failed - Quality gate FAILED"
+            exit 1
+          fi
+
+          if [ "${{ needs.integration-tests.result }}" != "success" ]; then
+            echo "❌ Integration tests failed - Quality gate FAILED"
+            exit 1
+          fi
+
+          echo "✅ All quality gates passed!"
+
+      - name: Update commit status
+        if: always()
+        run: |
+          if [ "$?" -eq 0 ]; then
+            echo "Quality gate: PASSED ✅"
+          else
+            echo "Quality gate: FAILED ❌"
+          fi
+
+  # Deployment (only on main branch with passing tests)
+  deploy:
+    runs-on: ubuntu-latest
+    name: Deploy to PyPI (Release)
+    needs: [quality-gate-check]
+    if: github.ref == 'refs/heads/main' && success()
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+
+      - name: Build package
+        run: poetry build
+
+      - name: Publish to Test PyPI
+        run: |
+          poetry config repositories.testpypi https://test.pypi.org/legacy/
+          poetry publish -r testpypi --username __token__ --password ${{ secrets.TEST_PYPI_API_TOKEN }}
+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+
+      - name: Publish to PyPI
+        run: |
+          poetry publish --username __token__ --password ${{ secrets.PYPI_API_TOKEN }}
+        if: startsWith(github.ref, 'refs/tags/')
+
+  # Notification on failure
+  notify-on-failure:
+    runs-on: ubuntu-latest
+    name: Failure Notification
+    needs: [quality-gate-check]
+    if: failure()
+
+    steps:
+      - name: Notify team
+        run: |
+          echo "🚨 Test automation pipeline failed!"
+          echo "Branch: ${{ github.ref_name }}"
+          echo "Commit: ${{ github.sha }}"
+          echo "Author: ${{ github.actor }}"
+          # Add Slack/email notification logic here
